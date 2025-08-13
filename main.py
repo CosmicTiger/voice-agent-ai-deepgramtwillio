@@ -6,6 +6,8 @@ import os
 import websockets
 from dotenv import load_dotenv
 
+from pharmacy_functions import FUNCTION_MAP
+
 load_dotenv()
 
 
@@ -46,10 +48,101 @@ async def handle_barge_in(decoded, twilio_ws, streamsid):
         await twilio_ws.send(json.dumps(clear_message))
 
 
+def execute_function_call(function_name, arguments):
+    """
+    execute_function_call Executes a function from the FUNCTION_MAP with the given arguments.
+
+    _extended_summary_
+
+    :param function_name: _description_
+    :type function_name: _type_
+    :param arguments: _description_
+    :type arguments: _type_
+    :return: _description_
+    :rtype: _type_
+    """
+    result = None
+    if function_name in FUNCTION_MAP:
+        function = FUNCTION_MAP[function_name]
+        result = function(
+            **arguments
+        )  # As if we are doing spreading of arguments to pass out everything received from it.
+        print(f"Function call result: {result}")
+    else:
+        result = {"error": f"Unknown function: {function_name}"}
+        print(f"Function call error: {result}")
+    return result
+
+
+def create_function_call_response(function_id, function_name, result):
+    """
+    create_function_call_response Provides the specific format of body for response to deepgram in order to handle the functions processes
+
+    _extended_summary_
+
+    :param function_id: _description_
+    :type function_id: _type_
+    :param function_name: _description_
+    :type function_name: _type_
+    :param result: _description_
+    :type result: _type_
+    """
+    return {
+        "type": "FunctionCallResponse",
+        "id": function_id,
+        "name": function_name,
+        "content": json.dumps(result),
+    }
+
+
+async def handle_function_call_request(decoded, sts_ws):
+    """
+    handle_function_call_request my function that handles the Function Calling feature for my Agent AI
+
+    _extended_summary_
+
+    :param decoded: _description_
+    :type decoded: _type_
+    :param sts_ws: _description_
+    :type sts_ws: _type_
+    """
+    try:
+        for function_call in decoded["functions"]:
+            function_name = function_call["name"]
+            function_id = function_call["id"]
+            arguments = json.loads(function_call["arguments"])
+
+            print(
+                f"Function call: {function_name} (ID: {function_id}), arguments: {arguments}"
+            )
+
+            result = execute_function_call(
+                function_name, arguments
+            )  # This is pretty much a delegate that is handled under the coverage of the async operations of parent function
+
+            function_result = create_function_call_response(
+                function_id, function_name, result
+            )
+            await sts_ws.send(json.dumps(function_result))
+            print(f"Sent function result: {function_result}")
+
+    except Exception as e:
+        print(f"Error handling function call request: {e}")
+        error_result = create_function_call_response(
+            function_id if "function_id" in locals() else "unknown",
+            function_name if "function_name" in locals() else "unknown",
+            {"error": f"Function call failed with: {str(e)}"},
+        )
+        await sts_ws.send(json.dumps(error_result))
+        print(f"Sent error result: {error_result}")
+
+
 async def handle_text_message(decoded, twilio_ws, sts_ws, streamsid):
     await handle_barge_in(decoded, twilio_ws, streamsid)
 
-    # TODO: handle function calling
+    # handling function calling from pharmacy_functions.py
+    if decoded["type"] == "FunctionCallRequest":
+        await handle_function_call_request(decoded, sts_ws)
 
 
 # Related to our Voice Agent
